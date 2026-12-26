@@ -1,4 +1,6 @@
-<!DOCTYPE html><html lang="en">
+
+<!DOCTYPE html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -6,6 +8,22 @@
 </head>
 <body>
   <div id="root"></div>
+  <script>
+    window.onerror = function(message, source, line, column, error) {
+      const root = document.getElementById("root");
+      root.innerHTML = `
+        <div style="padding:24px;font-family:Arial;color:#b91c1c">
+          <h2>NovaTask Debug Information</h2>
+          <p><strong>Error:</strong> ${String(message)}</p>
+          <p><strong>Source:</strong> ${String(source)}</p>
+          <p><strong>Line:</strong> ${line}</p>
+          <p><strong>Column:</strong> ${column}</p>
+          <p><strong>Details:</strong> ${String(error?.stack || "Not available")}</p>
+        </div>
+      `;
+    };
+  </script>
   <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>
+

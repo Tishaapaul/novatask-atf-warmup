@@ -1,5 +1,7 @@
 
-import { useEffect, useMemo, useState } from "react";
+JSX
+
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Circle,
@@ -9,131 +11,177 @@ import {
   Trash2,
   Pencil,
   X,
-  LoaderCircle
+  LoaderCircle,
+  List,
+  LayoutDashboard,
 } from "lucide-react";
-import { isConfigured, supabase } from "./supabase";
+import { supabase, isConfigured } from "./supabase";
 
 export default function App() {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [authMode, setAuthMode] = useState("login");
   const [tasks, setTasks] = useState([]);
-  const [taskText, setTaskText] = useState("");
-  const [taskBusy, setTaskBusy] = useState(false);
+  const [lists, setLists] = useState([]);
+  const [activeList, setActiveList] = useState("all");
   const [filter, setFilter] = useState("all");
-  const [editingId, setEditingId] = useState(null);
-  const [editingText, setEditingText] = useState("");
+  const [newTask, setNewTask] = useState("");
+  const [newList, setNewList] = useState("");
+  const [editingTask, setEditingTask] = useState(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
-    if (!isConfigured) {
+    if (!isConfigured || !supabase) {
       setLoading(false);
       return;
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+    let mounted = true;
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted) return;
+
+      if (error) setMessage(error.message);
+      setSession(data?.session ?? null);
       setLoading(false);
+    }).catch((error) => {
+      if (mounted) {
+        setMessage(error.message);
+        setLoading(false);
+      }
     });
 
-    const { data: listener } =
-      supabase.auth.onAuthStateChange((_event, nextSession) => {
-        setSession(nextSession);
-      });
+    const { data } = supabase.auth.onAuthStateChange(
+      (_event, newSession) => {
+        setSession(newSession);
+      }
+    );
 
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      data.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    if (session?.user) loadTasks();
-    else setTasks([]);
+    if (session?.user) {
+      loadData();
+    } else {
+      setTasks([]);
+      setLists([]);
+    }
   }, [session?.user?.id]);
 
-  async function loadTasks() {
-    const { data, error } = await supabase
-      .from("tasks")
-      .select("*")
-      .order("created_at", { ascending: false });
+  async function authenticate(event) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
 
-    if (error) setMessage(error.message);
-    else setTasks(data || []);
+    try {
+      const result =
+        authMode === "login"
+          ? await supabase.auth.signInWithPassword({ email, password })
+          : await supabase.auth.signUp({ email, password });
+
+      if (result.error) throw result.error;
+
+      if (authMode === "signup" && !result.data.session) {
+        setMessage("Account created. Check your email to confirm your account.");
+      }
+    } catch (error) {
+      setMessage(error.message || "Authentication failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function handleAuth(event) {
-    event.preventDefault();
+  async function loadData() {
+    if (!supabase || !session?.user) return;
+
+    setBusy(true);
     setMessage("");
-    setAuthBusy(true);
 
-    const action =
-      authMode === "login"
-        ? supabase.auth.signInWithPassword({
-            email: email.trim(),
-            password
-          })
-        : supabase.auth.signUp({
-            email: email.trim(),
-            password
-          });
+    try {
+      const [taskResult, listResult] = await Promise.all([
+        supabase
+          .from("tasks")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("task_lists")
+          .select("*")
+          .order("created_at", { ascending: true }),
+      ]);
 
-    const { error, data } = await action;
-    setAuthBusy(false);
+      if (taskResult.error) throw taskResult.error;
+      if (listResult.error) throw listResult.error;
 
-    if (error) {
-      setMessage(error.message);
-    } else if (authMode === "signup" && !data.session) {
+      setTasks(taskResult.data || []);
+      setLists(listResult.data || []);
+    } catch (error) {
       setMessage(
-        "Account created. Check your email to confirm your address, then sign in."
+        error.message ||
+          "Could not load your tasks. Check your Supabase database setup."
       );
-    } else {
-      setMessage("");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function addTask(event) {
     event.preventDefault();
 
-    const title = taskText.trim();
+    const title = newTask.trim();
     if (!title || !session?.user) return;
 
-    setTaskBusy(true);
+    setBusy(true);
 
-    const { data, error } = await supabase
-      .from("tasks")
-      .insert({
-        title,
-        user_id: session.user.id
-      })
-      .select()
-      .single();
+    try {
+      const { data, error } = await supabase
+        .from("tasks")
+        .insert({
+          title,
+          user_id: session.user.id,
+          is_complete: false,
+          list_id: activeList === "all" ? null : activeList,
+        })
+        .select()
+        .single();
 
-    setTaskBusy(false);
+      if (error) throw error;
 
-    if (error) {
-      setMessage(error.message);
-    } else {
-      setTasks(current => [data, ...current]);
-      setTaskText("");
+      setTasks((current) => [data, ...current]);
+      setNewTask("");
       setMessage("");
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function toggleTask(task) {
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from("tasks")
       .update({ is_complete: !task.is_complete })
-      .eq("id", task.id)
-      .select()
-      .single();
+      .eq("id", task.id);
 
-    if (error) setMessage(error.message);
-    else {
-      setTasks(current =>
-        current.map(item => item.id === task.id ? data : item)
-      );
+    if (error) {
+      setMessage(error.message);
+      return;
     }
+
+    setTasks((current) =>
+      current.map((item) =>
+        item.id === task.id
+          ? { ...item, is_complete: !item.is_complete }
+          : item
+      )
+    );
   }
 
   async function deleteTask(id) {
@@ -142,368 +190,438 @@ export default function App() {
       .delete()
       .eq("id", id);
 
-    if (error) setMessage(error.message);
-    else {
-      setTasks(current => current.filter(task => task.id !== id));
+    if (error) {
+      setMessage(error.message);
+      return;
     }
+
+    setTasks((current) => current.filter((task) => task.id !== id));
   }
 
   async function saveEdit(id) {
-    const title = editingText.trim();
+    const title = editingTitle.trim();
     if (!title) return;
 
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from("tasks")
       .update({ title })
-      .eq("id", id)
+      .eq("id", id);
+
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+
+    setTasks((current) =>
+      current.map((task) =>
+        task.id === id ? { ...task, title } : task
+      )
+    );
+
+    setEditingTask(null);
+    setEditingTitle("");
+  }
+
+  async function createList(event) {
+    event.preventDefault();
+
+    const name = newList.trim();
+    if (!name) return;
+
+    const { data, error } = await supabase
+      .from("task_lists")
+      .insert({
+        name,
+        user_id: session.user.id,
+      })
       .select()
       .single();
 
     if (error) {
       setMessage(error.message);
-    } else {
-      setTasks(current =>
-        current.map(task => task.id === id ? data : task)
-      );
-      setEditingId(null);
-      setEditingText("");
+      return;
     }
+
+    setLists((current) => [...current, data]);
+    setNewList("");
+    setActiveList(data.id);
   }
 
-  const visibleTasks = useMemo(
-    () =>
-      tasks.filter(task => {
-        if (filter === "active") return !task.is_complete;
-        if (filter === "completed") return task.is_complete;
-        return true;
-      }),
-    [tasks, filter]
-  );
+  async function deleteList(id) {
+    const { error } = await supabase
+      .from("task_lists")
+      .delete()
+      .eq("id", id);
 
-  const remaining = tasks.filter(task => !task.is_complete).length;
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
 
-  if (!isConfigured) return <SetupScreen />;
+    setLists((current) => current.filter((list) => list.id !== id));
+    setTasks((current) =>
+      current.map((task) =>
+        task.list_id === id ? { ...task, list_id: null } : task
+      )
+    );
+
+    if (activeList === id) setActiveList("all");
+  }
+
+  async function renameList(id) {
+    const name = window.prompt("Enter the new list name:");
+    if (!name?.trim()) return;
+
+    const { error } = await supabase
+      .from("task_lists")
+      .update({ name: name.trim() })
+      .eq("id", id);
+
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+
+    setLists((current) =>
+      current.map((list) =>
+        list.id === id ? { ...list, name: name.trim() } : list
+      )
+    );
+  }
+
+  async function logout() {
+    const { error } = await supabase.auth.signOut();
+    if (error) setMessage(error.message);
+  }
+
+  const visibleTasks = useMemo(() => {
+    return tasks.filter((task) => {
+      const matchesList =
+        activeList === "all"
+          ? true
+          : activeList === "uncategorized"
+            ? !task.list_id
+            : task.list_id === activeList;
+
+      const matchesFilter =
+        filter === "all"
+          ? true
+          : filter === "active"
+            ? !task.is_complete
+            : task.is_complete;
+
+      return matchesList && matchesFilter;
+    });
+  }, [tasks, activeList, filter]);
+
+  const completedCount = tasks.filter((task) => task.is_complete).length;
+  const activeCount = tasks.length - completedCount;
 
   if (loading) {
     return (
       <div className="center">
-        <LoaderCircle className="spin" />
-        Loading NovaTask…
+        <LoaderCircle className="spin" size={32} />
+        <p>Loading NovaTask...</p>
+      </div>
+    );
+  }
+
+  if (!isConfigured || !supabase) {
+    return (
+      <div className="center">
+        <div className="setup-card">
+          <h1>NovaTask setup required</h1>
+          <p>Supabase configuration is missing. Check your GitHub Actions secrets.</p>
+        </div>
       </div>
     );
   }
 
   if (!session) {
     return (
-      <main className="auth-wrap">
-        <section className="auth-card">
-          <div className="brand-mark">
-            <ListTodo size={25} />
+      <div className="auth-wrap">
+        <form className="auth-card" onSubmit={authenticate}>
+          <div className="brand-icon">
+            <ListTodo size={30} />
           </div>
+          <h1>NovaTask</h1>
+          <p>Your tasks. Your progress. Your productivity.</p>
 
-          <p className="eyebrow">TEAM NOVA MINDS</p>
+          <h2>{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
 
-          <h1>
-            Make room for
-            <br />
-            <span>what matters.</span>
-          </h1>
+          <label>Email address</label>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            required
+          />
 
-          <p className="muted">
-            A simple space to organise your day, one task at a time.
-          </p>
+          <label>Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="At least 6 characters"
+            minLength={6}
+            required
+          />
 
-          <form onSubmit={handleAuth} className="auth-form">
-            <label>Email address</label>
-            <input
-              type="email"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              required
-            />
+          {message && <p className="notice">{message}</p>}
 
-            <label>Password</label>
-            <input
-              type="password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
-              minLength="6"
-              required
-            />
-
-            <button className="primary full" disabled={authBusy}>
-              {authBusy
-                ? "Please wait…"
-                : authMode === "login"
-                  ? "Sign in"
-                  : "Create account"}
-            </button>
-          </form>
+          <button className="primary full" disabled={busy}>
+            {busy
+              ? "Please wait..."
+              : authMode === "login"
+                ? "Log in"
+                : "Create account"}
+          </button>
 
           <p className="switch-auth">
             {authMode === "login"
-              ? "New to NovaTask?"
+              ? "Don't have an account?"
               : "Already have an account?"}
-
             <button
+              type="button"
+              className="text-button"
               onClick={() => {
-                setAuthMode(
-                  authMode === "login" ? "signup" : "login"
-                );
+                setAuthMode(authMode === "login" ? "signup" : "login");
                 setMessage("");
               }}
             >
-              {authMode === "login"
-                ? "Create account"
-                : "Sign in"}
+              {authMode === "login" ? "Sign up" : "Log in"}
             </button>
           </p>
-
-          {message && <p className="notice">{message}</p>}
-        </section>
-      </main>
+        </form>
+      </div>
     );
   }
 
   return (
-    <main className="app-shell">
+    <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark small">
-            <ListTodo size={20} />
-          </span>
-          <strong>NovaTask</strong>
+          <ListTodo size={27} />
+          <span>NovaTask</span>
         </div>
 
         <div className="user-area">
           <span>{session.user.email}</span>
-          <button
-            className="icon-btn"
-            aria-label="Sign out"
-            title="Sign out"
-            onClick={() => supabase.auth.signOut()}
-          >
+          <button className="icon-button" onClick={logout} title="Log out">
             <LogOut size={18} />
           </button>
         </div>
       </header>
 
-      <section className="content">
-        <p className="eyebrow">YOUR PERSONAL WORKSPACE</p>
-
-        <h1>
-          Today, made <span>simpler.</span>
-        </h1>
-
-        <p className="muted">
-          Capture your tasks. Keep moving forward.
-        </p>
-
-        <div className="stats">
+      <main className="content">
+        <section className="welcome">
           <div>
-            <strong>{tasks.length}</strong>
-            <span>Total tasks</span>
+            <p className="eyebrow">YOUR PRODUCTIVITY SPACE</p>
+            <h1>My tasks</h1>
+            <p>Plan your work and make progress every day.</p>
           </div>
-          <div>
-            <strong>{remaining}</strong>
-            <span>Still to do</span>
-          </div>
-          <div>
-            <strong>{tasks.length - remaining}</strong>
-            <span>Completed</span>
-          </div>
-        </div>
-
-        <form className="add-form" onSubmit={addTask}>
-          <Plus size={20} />
-
-          <input
-            value={taskText}
-            onChange={e => setTaskText(e.target.value)}
-            placeholder="What needs to get done?"
-            maxLength="160"
-            aria-label="New task"
-          />
-
-          <button
-            className="primary"
-            disabled={taskBusy || !taskText.trim()}
-          >
-            {taskBusy ? "Adding…" : "Add task"}
-          </button>
-        </form>
-
-        <div className="task-heading">
-          <h2>Your tasks</h2>
-
-          <div className="filters">
-            {["all", "active", "completed"].map(item => (
-              <button
-                key={item}
-                className={
-                  filter === item ? "filter active" : "filter"
-                }
-                onClick={() => setFilter(item)}
-              >
-                {item[0].toUpperCase() + item.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {message && <p className="notice">{message}</p>}
-
-        <section className="task-list">
-          {visibleTasks.length === 0 ? (
-            <div className="empty">
-              <ListTodo size={30} />
-              <strong>
-                {tasks.length
-                  ? "Nothing in this view"
-                  : "Your list is clear"}
-              </strong>
-              <span>
-                {tasks.length
-                  ? "Try another filter."
-                  : "Add your first task above to get started."}
-              </span>
-            </div>
-          ) : (
-            visibleTasks.map(task => (
-              <article className="task-row" key={task.id}>
-                <button
-                  className={
-                    task.is_complete ? "check checked" : "check"
-                  }
-                  onClick={() => toggleTask(task)}
-                  aria-label={
-                    task.is_complete
-                      ? "Mark active"
-                      : "Mark complete"
-                  }
-                >
-                  {task.is_complete
-                    ? <Check size={17} />
-                    : <Circle size={19} />}
-                </button>
-
-                {editingId === task.id ? (
-                  <input
-                    className="edit-input"
-                    value={editingText}
-                    onChange={e => setEditingText(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === "Enter") saveEdit(task.id);
-                      if (e.key === "Escape") setEditingId(null);
-                    }}
-                    autoFocus
-                  />
-                ) : (
-                  <span
-                    className={
-                      task.is_complete
-                        ? "task-title done"
-                        : "task-title"
-                    }
-                  >
-                    {task.title}
-                  </span>
-                )}
-
-                <div className="task-actions">
-                  {editingId === task.id ? (
-                    <>
-                      <button
-                        className="icon-btn"
-                        onClick={() => saveEdit(task.id)}
-                        aria-label="Save"
-                      >
-                        <Check size={17} />
-                      </button>
-
-                      <button
-                        className="icon-btn"
-                        onClick={() => setEditingId(null)}
-                        aria-label="Cancel"
-                      >
-                        <X size={17} />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        className="icon-btn"
-                        onClick={() => {
-                          setEditingId(task.id);
-                          setEditingText(task.title);
-                        }}
-                        aria-label="Edit task"
-                      >
-                        <Pencil size={16} />
-                      </button>
-
-                      <button
-                        className="icon-btn danger"
-                        onClick={() => deleteTask(task.id)}
-                        aria-label="Delete task"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </article>
-            ))
-          )}
         </section>
 
-        <footer>
-          Built with care by <strong>Team Nova Minds</strong>
-          {" "}· ATF Team Warmup
-        </footer>
-      </section>
-    </main>
-  );
-}
+        <section className="stats">
+          <div className="stat-card">
+            <span>Total tasks</span>
+            <strong>{tasks.length}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Active</span>
+            <strong>{activeCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span>Completed</span>
+            <strong>{completedCount}</strong>
+          </div>
+        </section>
 
-function SetupScreen() {
-  return (
-    <main className="setup-wrap">
-      <section className="setup-card">
-        <div className="brand-mark">
-          <ListTodo size={25} />
+        {message && <div className="notice">{message}</div>}
+
+        <div className="workspace">
+          <aside className="sidebar">
+            <h3>MY WORKSPACE</h3>
+
+            <button
+              className={`nav-item ${activeList === "all" ? "selected" : ""}`}
+              onClick={() => setActiveList("all")}
+            >
+              <LayoutDashboard size={18} />
+              All tasks
+              <span>{tasks.length}</span>
+            </button>
+
+            <button
+              className={`nav-item ${activeList === "uncategorized" ? "selected" : ""}`}
+              onClick={() => setActiveList("uncategorized")}
+            >
+              <List size={18} />
+              Uncategorized
+            </button>
+
+            <h3 className="list-heading">CUSTOM LISTS</h3>
+
+            {lists.map((list) => (
+              <div className="list-row" key={list.id}>
+                <button
+                  className={`nav-item ${activeList === list.id ? "selected" : ""}`}
+                  onClick={() => setActiveList(list.id)}
+                >
+                  <List size={17} />
+                  {list.name}
+                </button>
+                <button
+                  className="small-icon"
+                  onClick={() => renameList(list.id)}
+                  title="Rename list"
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  className="small-icon"
+                  onClick={() => deleteList(list.id)}
+                  title="Delete list"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+
+            <form className="new-list-form" onSubmit={createList}>
+              <input
+                value={newList}
+                onChange={(e) => setNewList(e.target.value)}
+                placeholder="New list name"
+              />
+              <button className="small-add" type="submit" title="Create list">
+                <Plus size={17} />
+              </button>
+            </form>
+          </aside>
+
+          <section className="task-panel">
+            <div className="task-heading">
+              <h2>
+                {activeList === "all"
+                  ? "All tasks"
+                  : activeList === "uncategorized"
+                    ? "Uncategorized"
+                    : lists.find((list) => list.id === activeList)?.name || "Tasks"}
+              </h2>
+              <span>{visibleTasks.length} tasks</span>
+            </div>
+
+            <form className="add-task-form" onSubmit={addTask}>
+              <input
+                value={newTask}
+                onChange={(e) => setNewTask(e.target.value)}
+                placeholder="What needs to be done?"
+                required
+              />
+              <button className="primary" type="submit" disabled={busy}>
+                <Plus size={18} /> Add task
+              </button>
+            </form>
+
+            <div className="filters">
+              {["all", "active", "completed"].map((item) => (
+                <button
+                  key={item}
+                  className={filter === item ? "filter active-filter" : "filter"}
+                  onClick={() => setFilter(item)}
+                >
+                  {item.charAt(0).toUpperCase() + item.slice(1)}
+                </button>
+              ))}
+            </div>
+
+            <div className="task-list">
+              {visibleTasks.length === 0 ? (
+                <div className="empty-state">
+                  <ListTodo size={36} />
+                  <h3>No tasks yet</h3>
+                  <p>Add a task to get started.</p>
+                </div>
+              ) : (
+                visibleTasks.map((task) => (
+                  <div className="task-item" key={task.id}>
+                    <button
+                      className="check-button"
+                      onClick={() => toggleTask(task)}
+                      title="Toggle completion"
+                    >
+                      {task.is_complete ? (
+                        <Check size={20} />
+                      ) : (
+                        <Circle size={20} />
+                      )}
+                    </button>
+
+                    {editingTask === task.id ? (
+                      <form
+                        className="edit-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          saveEdit(task.id);
+                        }}
+                      >
+                        <input
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          autoFocus
+                        />
+                        <button type="submit" className="small-icon">
+                          <Check size={17} />
+                        </button>
+                        <button
+                          type="button"
+                          className="small-icon"
+                          onClick={() => setEditingTask(null)}
+                        >
+                          <X size={17} />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <span
+                          className={
+                            task.is_complete ? "task-title completed" : "task-title"
+                          }
+                        >
+                          {task.title}
+                        </span>
+                        <button
+                          className="small-icon"
+                          onClick={() => {
+                            setEditingTask(task.id);
+                            setEditingTitle(task.title);
+                          }}
+                          title="Edit task"
+                        >
+                          <Pencil size={16} />
+                        </button>
+                        <button
+                          className="small-icon delete-icon"
+                          onClick={() => deleteTask(task.id)}
+                          title="Delete task"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
         </div>
 
-        <p className="eyebrow">TEAM NOVA MINDS</p>
-
-        <h1>
-          One quick setup
-          <br />
-          <span>before launch.</span>
-        </h1>
-
-        <p className="muted">
-          Connect this app to a Supabase project to enable secure
-          user accounts and task storage.
-        </p>
-
-        <ol>
-          <li>Create a Supabase project.</li>
-          <li>Run the SQL in <code>supabase/schema.sql</code>.</li>
-          <li>
-            Copy your Project URL and anon key into a local
-            <code> .env </code>
-            file using <code>.env.example</code>.
-          </li>
-        </ol>
-
-        <p className="small-note">
-          Never put your Supabase service-role key in this app
-          or commit private credentials to GitHub.
-        </p>
-      </section>
-    </main>
-  
-
+        <footer>
+          Built with care by <strong>Team Nova Minds</strong> · ATF Team Warmup
+        </footer>
+      </main>
+    </div>
+  );
+}

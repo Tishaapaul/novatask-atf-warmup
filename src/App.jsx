@@ -505,5 +505,5 @@ function SetupScreen() {
         </p>
       </section>
     </main>
-  );
-}
+  
+
